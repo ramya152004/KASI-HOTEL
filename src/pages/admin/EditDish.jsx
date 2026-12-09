@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import DishForm from "../../components/admin/DishForm";
-import { getone, updateproduct } from "../../store/slices/productSlice";
+import { getone, updateDish } from "../../store/slices/productSlice";
 import { Toast } from "../../utils/alerts";
 
 function EditDish() {
@@ -16,10 +16,14 @@ function EditDish() {
     dispatch(getone(pid));
   }, [dispatch, pid]);
 
-  var updateNow = (newobj) => {
-    dispatch(updateproduct(newobj));
-    Toast.fire({ icon: "success", title: "Dish updated" });
-    navigate("/admin");
+  var updateNow = async (newobj) => {
+    try {
+      await dispatch(updateDish(newobj)).unwrap();
+      Toast.fire({ icon: "success", title: "Dish updated" });
+      navigate("/admin");
+    } catch (error) {
+      Toast.fire({ icon: "error", title: error.message || error });
+    }
   };
 
   // selectedProduct is empty (or an older dish) until getone has run

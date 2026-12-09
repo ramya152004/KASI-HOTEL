@@ -1,61 +1,78 @@
-import { createSlice } from "@reduxjs/toolkit";
-import { load } from "../../utils/storage";
-import menu from "../../data/menu.json";
+import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
+import { apiDelete, apiGet, apiPost, apiPut } from "../../utils/api";
 
-// The dishes saved by the admin (in the browser), or src/data/menu.json the first time.
-function loadList() {
-  var saved = load("skypark_products", null);
-  if (Array.isArray(saved)) {
-    return saved;
-  }
-  return menu;
-}
+export const fetchDishes = createAsyncThunk("products/fetchDishes", async () =>
+  apiGet("/dishes"),
+);
 
-var ProductSlice = createSlice({
+export const addDish = createAsyncThunk("products/addDish", async (dish) =>
+  apiPost("/dishes", dish),
+);
+
+export const updateDish = createAsyncThunk(
+  "products/updateDish",
+  async (dish) => apiPut(`/dishes/${dish.productId}`, dish),
+);
+
+export const deleteDish = createAsyncThunk(
+  "products/deleteDish",
+  async (productId) => {
+    await apiDelete(`/dishes/${productId}`);
+    return productId;
+  },
+);
+
+export const resetMenu = createAsyncThunk("products/resetMenu", async () =>
+  apiPost("/dishes/reset", {}),
+);
+
+const ProductSlice = createSlice({
   name: "products",
   initialState: {
-    productList: loadList(),
+    productList: [],
     selectedProduct: null,
+    status: "idle",
   },
   reducers: {
-    // add a new dish at the end of the list
-    addtolist: (state, action) => {
-      state.productList.push(action.payload);
-    },
-    // remove the dish whose productId is in the payload
-    deletefromlist: (state, action) => {
-      state.productList = state.productList.filter(
-        (obj) => obj.productId != action.payload,
-      );
-    },
-    // replace the dish that has the same productId
-    updateproduct: (state, action) => {
-      var ind = state.productList.findIndex(
-        (obj) => obj.productId == action.payload.productId,
-      );
-      if (ind != -1) {
-        state.productList[ind] = action.payload;
-      }
-    },
-    // a reducer cannot return a value, so the dish we find is stored in selectedProduct
     getone: (state, action) => {
       state.selectedProduct =
-        state.productList.find((obj) => obj.productId == action.payload) ||
-        null;
+        state.productList.find((obj) => obj.productId == action.payload) || null;
     },
-    // throw away the admin changes and use menu.json again
-    resetproducts: (state) => {
-      state.productList = menu;
-      state.selectedProduct = null;
-    },
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchDishes.pending, (state) => {
+        state.status = "loading";
+      })
+      .addCase(fetchDishes.fulfilled, (state, action) => {
+        state.productList = action.payload;
+        state.status = "ready";
+      })
+      .addCase(fetchDishes.rejected, (state) => {
+        state.status = "failed";
+      })
+      .addCase(addDish.fulfilled, (state, action) => {
+        state.productList.push(action.payload);
+      })
+      .addCase(updateDish.fulfilled, (state, action) => {
+        const index = state.productList.findIndex(
+          (obj) => obj.productId === action.payload.productId,
+        );
+        if (index !== -1) {
+          state.productList[index] = action.payload;
+        }
+      })
+      .addCase(deleteDish.fulfilled, (state, action) => {
+        state.productList = state.productList.filter(
+          (obj) => obj.productId !== action.payload,
+        );
+      })
+      .addCase(resetMenu.fulfilled, (state, action) => {
+        state.productList = action.payload;
+        state.selectedProduct = null;
+      });
   },
 });
 
-export const {
-  addtolist,
-  deletefromlist,
-  updateproduct,
-  getone,
-  resetproducts,
-} = ProductSlice.actions;
+export const { getone } = ProductSlice.actions;
 export default ProductSlice.reducer;

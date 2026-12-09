@@ -104,7 +104,7 @@ export function confirmRemove(name) {
 export function confirmOrder(total) {
   return Alert.fire({
     title: "Place your order?",
-    text: "Total to pay: ₹" + total,
+    text: "Order total: ₹" + total,
     icon: "question",
     showCancelButton: true,
     confirmButtonText: "Place order",

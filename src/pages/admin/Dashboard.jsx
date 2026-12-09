@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
 import DishCard from "../../components/dish/DishCard";
-import { deletefromlist, resetproducts } from "../../store/slices/productSlice";
+import { deleteDish, resetMenu } from "../../store/slices/productSlice";
 import { Toast, confirmDelete, confirmReset } from "../../utils/alerts";
 
 function Dashboard() {
@@ -20,22 +20,26 @@ function Dashboard() {
   );
 
   // ask first, then delete
-  var deleteNow = (Pro) => {
-    confirmDelete(Pro.productName).then((result) => {
-      if (result.isConfirmed) {
-        dispatch(deletefromlist(Pro.productId));
-        Toast.fire({ icon: "success", title: "Dish deleted" });
-      }
-    });
+  var deleteNow = async (Pro) => {
+    var result = await confirmDelete(Pro.productName);
+    if (!result.isConfirmed) return;
+    try {
+      await dispatch(deleteDish(Pro.productId)).unwrap();
+      Toast.fire({ icon: "success", title: "Dish deleted" });
+    } catch (error) {
+      Toast.fire({ icon: "error", title: error.message || error });
+    }
   };
 
-  var resetNow = () => {
-    confirmReset().then((result) => {
-      if (result.isConfirmed) {
-        dispatch(resetproducts());
-        Toast.fire({ icon: "success", title: "Menu reset" });
-      }
-    });
+  var resetNow = async () => {
+    var result = await confirmReset();
+    if (!result.isConfirmed) return;
+    try {
+      await dispatch(resetMenu()).unwrap();
+      Toast.fire({ icon: "success", title: "Menu reset" });
+    } catch (error) {
+      Toast.fire({ icon: "error", title: error.message || error });
+    }
   };
 
   return (

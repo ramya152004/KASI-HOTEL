@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+import { useDispatch } from "react-redux";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Layout from "./components/layout/Layout";
 import ProtectedRoute from "./routes/ProtectedRoute";
@@ -14,8 +16,30 @@ import AdminDashboard from "./pages/admin/Dashboard";
 import AddDish from "./pages/admin/AddDish";
 import EditDish from "./pages/admin/EditDish";
 import NotFound from "./pages/NotFound";
+import { bootstrapAuth } from "./store/slices/authSlice";
+import { fetchDishes } from "./store/slices/productSlice";
+import { fetchRestaurants } from "./store/slices/restaurantSlice";
+import { Toast } from "./utils/alerts";
 
 function App() {
+  const dispatch = useDispatch();
+  const hasLoaded = useRef(false);
+
+  useEffect(() => {
+    if (hasLoaded.current) return;
+    hasLoaded.current = true;
+
+    dispatch(bootstrapAuth()).unwrap().catch((error) => {
+      Toast.fire({ icon: "error", title: error.message || error });
+    });
+    dispatch(fetchRestaurants()).unwrap().catch((error) => {
+      Toast.fire({ icon: "error", title: error.message || error });
+    });
+    dispatch(fetchDishes()).unwrap().catch((error) => {
+      Toast.fire({ icon: "error", title: error.message || error });
+    });
+  }, [dispatch]);
+
   return (
     <BrowserRouter>
       <Routes>

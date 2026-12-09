@@ -2,6 +2,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import CartRow from "../components/cart/CartRow";
 import { clearcart, removefromcart } from "../store/slices/CartSlice";
+import { placeOrder as saveOrder } from "../store/slices/orderSlice";
 import {
   Alert,
   Toast,
@@ -32,7 +33,7 @@ function Cart() {
     });
   };
 
-  var placeOrder = () => {
+  var placeOrder = async () => {
     // login is kept in Redux (state.Auth.session), not in localStorage "isLoggedin"
     if (!session) {
       askLoginOrSignup(navigate, "/cart");
@@ -42,16 +43,27 @@ function Cart() {
       Toast.fire({ icon: "info", title: "Admin accounts cannot place orders" });
       return;
     }
-    confirmOrder(total).then((result) => {
-      if (result.isConfirmed) {
-        dispatch(clearcart());
-        Alert.fire({
-          icon: "success",
-          title: "Order placed!",
-          text: "Thank you. Your food will be ready soon.",
-        }).then(() => navigate("/home"));
-      }
-    });
+    var result = await confirmOrder(total);
+    if (!result.isConfirmed) return;
+    try {
+      var order = await dispatch(
+        saveOrder(
+          cartitems.map((item) => ({
+            productId: item.productId,
+            quantity: item.quantity,
+          })),
+        ),
+      ).unwrap();
+      dispatch(clearcart());
+      await Alert.fire({
+        icon: "success",
+        title: "Order placed!",
+        text: `Order #${order.orderId.slice(-8)} saved. Total: ₹${order.total}.`,
+      });
+      navigate("/home");
+    } catch (error) {
+      Alert.fire({ icon: "error", title: "Could not place order", text: error });
+    }
   };
 
   return (

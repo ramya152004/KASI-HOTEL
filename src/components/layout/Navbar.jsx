@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logoutuser } from "../../store/slices/authSlice";
+import { clearToken } from "../../utils/api";
 import { confirmLogout } from "../../utils/alerts";
 
 function Navbar() {
@@ -13,6 +14,7 @@ function Navbar() {
   var logout = () => {
     confirmLogout().then((result) => {
       if (result.isConfirmed) {
+        clearToken();
         dispatch(logoutuser());
         navigate("/");
       }
