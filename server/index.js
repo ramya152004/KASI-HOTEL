@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import cors from "cors";
 import express from "express";
+import { createPaymentVerificationHandler } from "./paymentVerification.js";
 import * as Sentry from "@sentry/node";
 import mongoSanitize from "express-mongo-sanitize";
 import { rateLimit } from "express-rate-limit";
@@ -621,6 +622,16 @@ app.post("/api/payments/create-order", requireUser, async (req, res) => {
     keyId: razorpayKeyId,
   });
 });
+
+app.post(
+  "/api/payments/verify",
+  requireUser,
+  createPaymentVerificationHandler({
+    Order,
+    keySecret: razorpayKeySecret,
+    serializeOrder: (order) => publicOrder(order.toObject()),
+  }),
+);
 
 app.get("/api/orders/me", requireUser, async (req, res) => {
   if (req.user.role !== "customer") {
