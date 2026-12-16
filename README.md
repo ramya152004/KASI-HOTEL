@@ -53,6 +53,7 @@ On Linux deployments with PM2 installed, start the API with `pm2 start ecosystem
 | `POST`, `PUT`, `DELETE` | `/api/dishes` | Admin |
 | `POST` | `/api/dishes/reset` | Admin |
 | `POST` | `/api/orders` | Customer |
+| `POST` | `/api/payments/create-order` | Customer, rate limited |
 | `GET` | `/api/orders?page=1&limit=20` | Admin, paginated |
 | `GET` | `/api/orders/me?page=1&limit=20` | Customer, own orders, paginated |
 | `PATCH` | `/api/orders/:orderId/status` | Admin |
@@ -60,6 +61,8 @@ On Linux deployments with PM2 installed, start the API with `pm2 start ecosystem
 Admin-only routes require both a valid JWT and the admin role. Customer order history is scoped to the authenticated customer. Order prices and totals are calculated from the database, and payment processing is not included.
 
 Checkout requires a delivery address and a valid 10-digit Indian mobile number; these are stored with each order. Admins can update order status to placed, preparing, out for delivery, delivered, or cancelled.
+
+The rate-limited `POST /api/payments/create-order` accepts dish IDs and quantities plus delivery details; the server calculates the amount and returns a Razorpay order with the public key ID. The Razorpay key secret stays server-side. Unpaid or failed online orders are excluded from the admin active-order list.
 
 ## Frontend structure
 

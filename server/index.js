@@ -10,6 +10,7 @@ import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
+import Razorpay from "razorpay";
 import { requireAdmin, requireUser, publicUser } from "./authMiddleware.js";
 import { Counter, Dish, Order, Restaurant, User } from "./models.js";
 import { scrubSentryBreadcrumb, scrubSentryEvent } from "./sentryPrivacy.js";
@@ -21,6 +22,10 @@ const sentryEnabled = Boolean(sentryDsn);
 const isProduction = process.env.NODE_ENV === "production";
 const razorpayKeyId = process.env.RAZORPAY_KEY_ID?.trim();
 const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+const razorpayClient =
+  razorpayKeyId && razorpayKeySecret
+    ? new Razorpay({ key_id: razorpayKeyId, key_secret: razorpayKeySecret })
+    : null;
 const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 const allowedOrigins = (process.env.CLIENT_URL || "")
   .split(",")
@@ -159,6 +164,65 @@ function publicOrder(order) {
     paymentStatus: safeOrder.paymentStatus || "cod",
     ...(customer && customer._id ? { customer: publicUser(customer) } : {}),
   };
+}
+
+async function buildOrderDetails(requestBody) {
+  const body =
+    requestBody && typeof requestBody === "object" && !Array.isArray(requestBody)
+      ? requestBody
+      : {};
+  const deliveryAddress =
+    typeof body.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
+  const contactPhone =
+    typeof body.contactPhone === "string" ? body.contactPhone.trim() : "";
+  if (deliveryAddress.length < 10 || deliveryAddress.length > 300) {
+    return { error: "Enter a delivery address between 10 and 300 characters." };
+  }
+  if (!/^[6-9]\d{9}$/.test(contactPhone)) {
+    return { error: "Enter a valid 10-digit Indian mobile number." };
+  }
+
+  const requestedItems = body.items;
+  if (
+    !Array.isArray(requestedItems) ||
+    requestedItems.length === 0 ||
+    requestedItems.some(
+      (item) =>
+        !item ||
+        typeof item !== "object" ||
+        !Number.isInteger(Number(item.productId)) ||
+        !Number.isInteger(Number(item.quantity)) ||
+        Number(item.quantity) < 1 ||
+        Number(item.quantity) > 99,
+    )
+  ) {
+    return { error: "Your cart is empty or contains invalid quantities." };
+  }
+
+  const ids = [...new Set(requestedItems.map((item) => Number(item.productId)))];
+  const dishes = await Dish.find({ productId: { $in: ids } }).lean();
+  if (dishes.length !== ids.length) {
+    return {
+      error:
+        "A dish in your cart is no longer available. Refresh the menu and try again.",
+    };
+  }
+  const dishesById = new Map(dishes.map((dish) => [dish.productId, dish]));
+  const items = requestedItems.map((item) => {
+    const dish = dishesById.get(Number(item.productId));
+    return {
+      productId: dish.productId,
+      productName: dish.productName,
+      productPrice: dish.productPrice,
+      quantity: Number(item.quantity),
+      restaurantId: dish.restaurantId,
+    };
+  });
+  const total = items.reduce(
+    (sum, item) => sum + item.productPrice * item.quantity,
+    0,
+  );
+  return { deliveryAddress, contactPhone, items, total };
 }
 
 async function seedDatabase() {
@@ -480,65 +544,13 @@ app.post("/api/orders", requireUser, async (req, res) => {
   if (req.user.role !== "customer") {
     return res.status(403).json({ message: "Administrator accounts cannot place orders." });
   }
-  const body =
-    req.body && typeof req.body === "object" && !Array.isArray(req.body)
-      ? req.body
-      : {};
-  const deliveryAddress =
-    typeof body.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
-  const contactPhone =
-    typeof body.contactPhone === "string" ? body.contactPhone.trim() : "";
-  if (deliveryAddress.length < 10 || deliveryAddress.length > 300) {
-    return res.status(400).json({
-      message: "Enter a delivery address between 10 and 300 characters.",
-    });
+  const orderDetails = await buildOrderDetails(req.body);
+  if (orderDetails.error) {
+    return res.status(400).json({ message: orderDetails.error });
   }
-  if (!/^[6-9]\d{9}$/.test(contactPhone)) {
-    return res.status(400).json({
-      message: "Enter a valid 10-digit Indian mobile number.",
-    });
-  }
-
-  const requestedItems = body.items;
-  if (
-    !Array.isArray(requestedItems) ||
-    requestedItems.length === 0 ||
-    requestedItems.some(
-      (item) =>
-        !item ||
-        typeof item !== "object" ||
-        !Number.isInteger(Number(item.productId)) ||
-        !Number.isInteger(Number(item.quantity)) ||
-        Number(item.quantity) < 1 ||
-        Number(item.quantity) > 99,
-    )
-  ) {
-    return res.status(400).json({ message: "Your cart is empty or contains invalid quantities." });
-  }
-
-  const ids = [...new Set(requestedItems.map((item) => Number(item.productId)))];
-  const dishes = await Dish.find({ productId: { $in: ids } }).lean();
-  if (dishes.length !== ids.length) {
-    return res.status(400).json({ message: "A dish in your cart is no longer available. Refresh the menu and try again." });
-  }
-  const dishesById = new Map(dishes.map((dish) => [dish.productId, dish]));
-  const items = requestedItems.map((item) => {
-    const dish = dishesById.get(Number(item.productId));
-    return {
-      productId: dish.productId,
-      productName: dish.productName,
-      productPrice: dish.productPrice,
-      quantity: Number(item.quantity),
-      restaurantId: dish.restaurantId,
-    };
-  });
-  const total = items.reduce((sum, item) => sum + item.productPrice * item.quantity, 0);
   const order = await Order.create({
     customer: req.user._id,
-    items,
-    total,
-    deliveryAddress,
-    contactPhone,
+    ...orderDetails,
     status: "placed",
   });
   return res.status(201).json({
@@ -551,6 +563,62 @@ app.post("/api/orders", requireUser, async (req, res) => {
     paymentStatus: order.paymentStatus || "cod",
     status: order.status,
     createdAt: order.createdAt,
+  });
+});
+
+app.post("/api/payments/create-order", requireUser, async (req, res) => {
+  if (req.user.role !== "customer") {
+    return res.status(403).json({ message: "Customer access is required." });
+  }
+  const orderDetails = await buildOrderDetails(req.body);
+  if (orderDetails.error) {
+    return res.status(400).json({ message: orderDetails.error });
+  }
+  if (!razorpayClient) {
+    return res.status(503).json({ message: "Online payments are not configured." });
+  }
+
+  const amount = Math.round(orderDetails.total * 100);
+  if (!Number.isSafeInteger(amount) || amount < 1) {
+    return res.status(400).json({ message: "The order amount is invalid." });
+  }
+  const order = await Order.create({
+    customer: req.user._id,
+    ...orderDetails,
+    paymentMethod: "ONLINE",
+    paymentStatus: "pending",
+    status: "placed",
+  });
+
+  let razorpayOrder;
+  try {
+    razorpayOrder = await razorpayClient.orders.create({
+      amount,
+      currency: "INR",
+      receipt: order._id.toString(),
+    });
+    if (typeof razorpayOrder?.id !== "string" || !razorpayOrder.id) {
+      throw new Error("Razorpay returned an invalid order.");
+    }
+  } catch {
+    console.error("Razorpay order creation failed.");
+    await Order.updateOne(
+      { _id: order._id },
+      { $set: { paymentStatus: "failed" } },
+    );
+    return res.status(502).json({
+      message: "Unable to start online payment. Please try again.",
+    });
+  }
+
+  order.razorpayOrderId = razorpayOrder.id;
+  await order.save();
+  return res.status(201).json({
+    orderId: order._id.toString(),
+    razorpayOrderId: razorpayOrder.id,
+    amount,
+    currency: "INR",
+    keyId: razorpayKeyId,
   });
 });
 
@@ -583,14 +651,17 @@ app.get("/api/orders", requireUser, requireAdmin, async (req, res) => {
   if (!pagination) {
     return res.status(400).json({ message: "page and limit must be positive integers." });
   }
+  const activeOrdersFilter = {
+    paymentStatus: { $nin: ["pending", "failed"] },
+  };
   const [orders, total] = await Promise.all([
-    Order.find()
+    Order.find(activeOrdersFilter)
       .sort({ createdAt: -1 })
       .skip(pagination.skip)
       .limit(pagination.limit)
       .populate("customer", "name email phone role")
       .lean(),
-    Order.countDocuments(),
+    Order.countDocuments(activeOrdersFilter),
   ]);
   return res.json({
     items: orders.map(publicOrder),
