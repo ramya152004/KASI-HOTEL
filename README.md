@@ -15,9 +15,10 @@ A restaurant ordering app built with React, Redux Toolkit, Express, and MongoDB.
 4. Set `CLIENT_URL` to the frontend origin, or a comma-separated list of allowed origins (for example `https://app.example.com`).
 5. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to create the first administrator account. Do not commit `.env`.
 6. Set `TRUST_PROXY=1` only when deployed behind one trusted reverse proxy; it defaults to `false` for local development.
-7. Optionally set `SENTRY_DSN` to enable server error reporting. Leave it empty to disable Sentry.
+7. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to your Razorpay test-mode credentials. Keep the secret server-side and out of frontend `VITE_` variables.
+8. Optionally set `SENTRY_DSN` to enable server error reporting. Leave it empty to disable Sentry.
 
-The API refuses to start without a JWT secret of at least 32 characters and a MongoDB URI; production also requires an explicit `CLIENT_URL` allowlist (wildcard origins are rejected). MongoDB connection selection timeout is configurable with `MONGODB_SERVER_SELECTION_TIMEOUT_MS`; Atlas connection options can also be supplied in the `MONGODB_URI`. The first API startup imports the sample restaurants and menu from `src/data/` if those MongoDB collections are empty. The admin account is created only when both admin environment variables are set. Public sign-up is disabled; admins create customer accounts with `POST /api/users`.
+The API refuses to start without a JWT secret of at least 32 characters and a MongoDB URI; production also requires an explicit `CLIENT_URL` allowlist (wildcard origins are rejected) and both Razorpay credentials. MongoDB connection selection timeout is configurable with `MONGODB_SERVER_SELECTION_TIMEOUT_MS`; Atlas connection options can also be supplied in the `MONGODB_URI`. The first API startup imports the sample restaurants and menu from `src/data/` if those MongoDB collections are empty. The admin account is created only when both admin environment variables are set. Public sign-up is disabled; admins create customer accounts with `POST /api/users`.
 
 ## Install and run
 

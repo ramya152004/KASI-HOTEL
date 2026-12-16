@@ -48,6 +48,15 @@ const orderSchema = new Schema(
     total: { type: Number, required: true },
     deliveryAddress: { type: String, required: true, trim: true, minlength: 10, maxlength: 300 },
     contactPhone: { type: String, required: true, trim: true, match: /^[6-9]\d{9}$/ },
+    paymentMethod: { type: String, enum: ["COD", "ONLINE"], default: "COD" },
+    paymentStatus: {
+      type: String,
+      enum: ["pending", "paid", "failed", "cod"],
+      default: "cod",
+    },
+    razorpayOrderId: { type: String, trim: true },
+    razorpayPaymentId: { type: String, trim: true },
+    paidAt: { type: Date },
     status: {
       type: String,
       enum: ["pending", "placed", "preparing", "out_for_delivery", "delivered", "cancelled"],

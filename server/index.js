@@ -19,6 +19,8 @@ const port = Number(process.env.PORT) || 5000;
 const sentryDsn = process.env.SENTRY_DSN?.trim();
 const sentryEnabled = Boolean(sentryDsn);
 const isProduction = process.env.NODE_ENV === "production";
+const razorpayKeyId = process.env.RAZORPAY_KEY_ID?.trim();
+const razorpayKeySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
 const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 const allowedOrigins = (process.env.CLIENT_URL || "")
   .split(",")
@@ -153,6 +155,8 @@ function publicOrder(order) {
   return {
     ...safeOrder,
     orderId,
+    paymentMethod: safeOrder.paymentMethod || "COD",
+    paymentStatus: safeOrder.paymentStatus || "cod",
     ...(customer && customer._id ? { customer: publicUser(customer) } : {}),
   };
 }
@@ -543,6 +547,8 @@ app.post("/api/orders", requireUser, async (req, res) => {
     total: order.total,
     deliveryAddress: order.deliveryAddress,
     contactPhone: order.contactPhone,
+    paymentMethod: order.paymentMethod || "COD",
+    paymentStatus: order.paymentStatus || "cod",
     status: order.status,
     createdAt: order.createdAt,
   });
@@ -659,6 +665,12 @@ async function start() {
   }
   if (isProduction && !process.env.CLIENT_URL?.trim()) {
     throw new Error("CLIENT_URL is required when NODE_ENV=production.");
+  }
+  if (isProduction && !razorpayKeyId) {
+    throw new Error("RAZORPAY_KEY_ID is required when NODE_ENV=production.");
+  }
+  if (isProduction && !razorpayKeySecret) {
+    throw new Error("RAZORPAY_KEY_SECRET is required when NODE_ENV=production.");
   }
   if (allowedOrigins.includes("*")) {
     throw new Error("CLIENT_URL must contain explicit origins; '*' is not allowed.");
