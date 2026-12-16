@@ -51,6 +51,13 @@ function Dashboard() {
         </div>
         <div className="d-flex flex-wrap gap-2">
           <Link
+            to="/admin/orders"
+            className="btn btn-light border rounded-pill px-4"
+          >
+            <i className="fa-solid fa-receipt me-2" aria-hidden="true"></i>
+            Orders
+          </Link>
+          <Link
             to="/admin/restaurants/add"
             className="btn btn-light border rounded-pill px-4"
           >

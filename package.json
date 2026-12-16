@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "start": "node server/start.js",
     "server": "node server/index.js",
     "server:dev": "node --watch server/index.js",
     "build": "vite build",

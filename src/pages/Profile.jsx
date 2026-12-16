@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { fetchMyOrders } from "../store/slices/orderSlice";
+import { formatOrderStatus } from "../utils/orderStatus";
 
 function Profile() {
   var dispatch = useDispatch();
@@ -49,7 +50,7 @@ function Profile() {
             <div className="d-flex justify-content-between gap-2">
               <strong>Order #{(order.orderId || order._id).slice(-8)}</strong>
               <span className="badge bg-light text-dark border text-capitalize">
-                {order.status}
+                {formatOrderStatus(order.status)}
               </span>
             </div>
             <p className="small text-muted mb-2">
@@ -57,6 +58,14 @@ function Profile() {
             </p>
             <p className="mb-1">
               {order.items.map((item) => `${item.quantity} × ${item.productName}`).join(", ")}
+            </p>
+            <p className="small mb-1">
+              <span className="text-muted">Delivery address: </span>
+              {order.deliveryAddress || "Not provided"}
+            </p>
+            <p className="small mb-2">
+              <span className="text-muted">Contact: </span>
+              {order.contactPhone || user.phone || "Not provided"}
             </p>
             <strong>Total: ₹{order.total}</strong>
           </div>

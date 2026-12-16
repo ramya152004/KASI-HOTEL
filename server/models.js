@@ -1,6 +1,11 @@
 import mongoose from "mongoose";
 
 const { Schema } = mongoose;
+const stripUserInternals = (doc, value) => {
+  delete value.passwordHash;
+  delete value.__v;
+  return value;
+};
 
 const userSchema = new Schema(
   {
@@ -10,7 +15,11 @@ const userSchema = new Schema(
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ["customer", "admin"], default: "customer" },
   },
-  { timestamps: true },
+  {
+    timestamps: true,
+    toJSON: { transform: stripUserInternals },
+    toObject: { transform: stripUserInternals },
+  },
 );
 userSchema.index({ email: 1 }, { unique: true });
 
@@ -37,7 +46,13 @@ const orderSchema = new Schema(
       },
     ],
     total: { type: Number, required: true },
-    status: { type: String, enum: ["pending", "preparing", "delivered", "cancelled"], default: "pending" },
+    deliveryAddress: { type: String, required: true, trim: true, minlength: 10, maxlength: 300 },
+    contactPhone: { type: String, required: true, trim: true, match: /^[6-9]\d{9}$/ },
+    status: {
+      type: String,
+      enum: ["pending", "placed", "preparing", "out_for_delivery", "delivered", "cancelled"],
+      default: "placed",
+    },
   },
   { timestamps: true },
 );

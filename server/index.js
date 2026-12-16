@@ -12,10 +12,14 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import { requireAdmin, requireUser, publicUser } from "./authMiddleware.js";
 import { Counter, Dish, Order, Restaurant, User } from "./models.js";
+import { scrubSentryBreadcrumb, scrubSentryEvent } from "./sentryPrivacy.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 5000;
-const sentryEnabled = Boolean(process.env.SENTRY_DSN);
+const sentryDsn = process.env.SENTRY_DSN?.trim();
+const sentryEnabled = Boolean(sentryDsn);
+const isProduction = process.env.NODE_ENV === "production";
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 const allowedOrigins = (process.env.CLIENT_URL || "")
   .split(",")
   .map((origin) => origin.trim())
@@ -24,13 +28,26 @@ const dataPath = (filename) =>
   fileURLToPath(new URL(`../src/data/${filename}`, import.meta.url));
 const defaultPageSize = 20;
 const maxPageSize = 100;
+const allowedOrderStatuses = new Set([
+  "pending",
+  "placed",
+  "preparing",
+  "out_for_delivery",
+  "delivered",
+  "cancelled",
+]);
 let server;
 let shuttingDown = false;
 
+app.set("trust proxy", trustProxy === null ? false : trustProxy);
+
 if (sentryEnabled) {
   Sentry.init({
-    dsn: process.env.SENTRY_DSN,
+    dsn: sentryDsn,
     environment: process.env.NODE_ENV || "development",
+    sendDefaultPii: false,
+    beforeSend: scrubSentryEvent,
+    beforeBreadcrumb: scrubSentryBreadcrumb,
   });
 }
 
@@ -89,6 +106,15 @@ function validEmail(email) {
   return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
+function parseTrustProxy(value) {
+  if (value === undefined || value.trim() === "") return false;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "false" || normalized === "0") return false;
+  if (normalized === "true") return 1;
+  const hopCount = Number(normalized);
+  return Number.isInteger(hopCount) && hopCount >= 0 ? hopCount : null;
+}
+
 function getPagination(query) {
   const parsePositiveInteger = (value, fallback) => {
     if (value === undefined) return fallback;
@@ -114,6 +140,20 @@ function paginationMetadata(page, limit, total) {
     limit,
     total,
     totalPages: Math.ceil(total / limit),
+  };
+}
+
+function publicOrder(order) {
+  const safeOrder = { ...order };
+  const orderId = safeOrder._id.toString();
+  const customer = safeOrder.customer;
+  delete safeOrder._id;
+  delete safeOrder.__v;
+  delete safeOrder.customer;
+  return {
+    ...safeOrder,
+    orderId,
+    ...(customer && customer._id ? { customer: publicUser(customer) } : {}),
   };
 }
 
@@ -436,7 +476,26 @@ app.post("/api/orders", requireUser, async (req, res) => {
   if (req.user.role !== "customer") {
     return res.status(403).json({ message: "Administrator accounts cannot place orders." });
   }
-  const requestedItems = req.body && req.body.items;
+  const body =
+    req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? req.body
+      : {};
+  const deliveryAddress =
+    typeof body.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
+  const contactPhone =
+    typeof body.contactPhone === "string" ? body.contactPhone.trim() : "";
+  if (deliveryAddress.length < 10 || deliveryAddress.length > 300) {
+    return res.status(400).json({
+      message: "Enter a delivery address between 10 and 300 characters.",
+    });
+  }
+  if (!/^[6-9]\d{9}$/.test(contactPhone)) {
+    return res.status(400).json({
+      message: "Enter a valid 10-digit Indian mobile number.",
+    });
+  }
+
+  const requestedItems = body.items;
   if (
     !Array.isArray(requestedItems) ||
     requestedItems.length === 0 ||
@@ -470,11 +529,20 @@ app.post("/api/orders", requireUser, async (req, res) => {
     };
   });
   const total = items.reduce((sum, item) => sum + item.productPrice * item.quantity, 0);
-  const order = await Order.create({ customer: req.user._id, items, total });
+  const order = await Order.create({
+    customer: req.user._id,
+    items,
+    total,
+    deliveryAddress,
+    contactPhone,
+    status: "placed",
+  });
   return res.status(201).json({
     orderId: order._id.toString(),
     items: order.items,
     total: order.total,
+    deliveryAddress: order.deliveryAddress,
+    contactPhone: order.contactPhone,
     status: order.status,
     createdAt: order.createdAt,
   });
@@ -499,7 +567,7 @@ app.get("/api/orders/me", requireUser, async (req, res) => {
     Order.countDocuments(filter),
   ]);
   return res.json({
-    items: orders.map((order) => ({ ...order, orderId: order._id.toString() })),
+    items: orders.map(publicOrder),
     pagination: paginationMetadata(pagination.page, pagination.limit, total),
   });
 });
@@ -519,7 +587,7 @@ app.get("/api/orders", requireUser, requireAdmin, async (req, res) => {
     Order.countDocuments(),
   ]);
   return res.json({
-    items: orders.map((order) => ({ ...order, orderId: order._id.toString() })),
+    items: orders.map(publicOrder),
     pagination: paginationMetadata(pagination.page, pagination.limit, total),
   });
 });
@@ -527,8 +595,7 @@ app.get("/api/orders", requireUser, requireAdmin, async (req, res) => {
 app.patch("/api/orders/:orderId/status", requireUser, requireAdmin, async (req, res) => {
   const { orderId } = req.params;
   const { status } = req.body || {};
-  const allowedStatuses = ["pending", "preparing", "delivered", "cancelled"];
-  if (!mongoose.isValidObjectId(orderId) || typeof status !== "string" || !allowedStatuses.includes(status)) {
+  if (!mongoose.isValidObjectId(orderId) || typeof status !== "string" || !allowedOrderStatuses.has(status)) {
     return res.status(400).json({ message: "Enter a valid order ID and status." });
   }
 
@@ -537,13 +604,17 @@ app.patch("/api/orders/:orderId/status", requireUser, requireAdmin, async (req, 
     { status },
     { new: true, runValidators: true },
   )
-    .select("-customer")
+    .populate("customer", "name email phone role")
     .lean();
   if (!order) {
     return res.status(404).json({ message: "Order not found." });
   }
-  return res.json({ ...order, orderId: order._id.toString() });
+  return res.json(publicOrder(order));
 });
+
+app.use("/api", (req, res) =>
+  res.status(404).json({ message: "API route not found." }),
+);
 
 app.use((err, req, res, next) => {
   console.error("API request failed", {
@@ -577,10 +648,25 @@ app.use((err, req, res, next) => {
 });
 
 async function start() {
-  if (!process.env.MONGODB_URI || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-    throw new Error("Set MONGODB_URI and a JWT_SECRET of at least 32 characters in .env.");
+  if (!process.env.JWT_SECRET) {
+    throw new Error("JWT_SECRET is missing.");
   }
-  if (allowedOrigins.length === 0 || allowedOrigins.some((origin) => {
+  if (process.env.JWT_SECRET.length < 32) {
+    throw new Error("JWT_SECRET must be at least 32 characters.");
+  }
+  if (!process.env.MONGODB_URI?.trim()) {
+    throw new Error("MONGODB_URI is missing.");
+  }
+  if (isProduction && !process.env.CLIENT_URL?.trim()) {
+    throw new Error("CLIENT_URL is required when NODE_ENV=production.");
+  }
+  if (allowedOrigins.includes("*")) {
+    throw new Error("CLIENT_URL must contain explicit origins; '*' is not allowed.");
+  }
+  if (trustProxy === null) {
+    throw new Error("TRUST_PROXY must be false, true, or a non-negative proxy hop count.");
+  }
+  if (allowedOrigins.some((origin) => {
     try {
       const parsed = new URL(origin);
       return !["http:", "https:"].includes(parsed.protocol) || parsed.origin !== origin;
@@ -589,6 +675,9 @@ async function start() {
     }
   })) {
     throw new Error("Set CLIENT_URL to one or more comma-separated HTTP(S) origins without paths.");
+  }
+  if (isProduction && allowedOrigins.length === 0) {
+    throw new Error("CLIENT_URL must contain at least one allowed origin in production.");
   }
   if (Boolean(process.env.ADMIN_EMAIL) !== Boolean(process.env.ADMIN_PASSWORD)) {
     throw new Error("Set both ADMIN_EMAIL and ADMIN_PASSWORD to create the administrator account.");
@@ -607,8 +696,38 @@ async function start() {
   if (!Number.isInteger(serverSelectionTimeoutMS) || serverSelectionTimeoutMS < 1000) {
     throw new Error("MONGODB_SERVER_SELECTION_TIMEOUT_MS must be an integer of at least 1000.");
   }
-  await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS });
-  await Promise.all([User.createIndexes(), Order.createIndexes()]);
+  await mongoose.connect(process.env.MONGODB_URI, {
+    serverSelectionTimeoutMS,
+    autoIndex: false,
+  });
+  const duplicateEmails = await User.aggregate([
+    { $match: { email: { $type: "string" } } },
+    {
+      $group: {
+        _id: { $toLower: { $trim: { input: "$email" } } },
+        count: { $sum: 1 },
+      },
+    },
+    { $match: { count: { $gt: 1 } } },
+    { $limit: 1 },
+  ]);
+  if (duplicateEmails.length > 0) {
+    throw new Error(
+      "Startup blocked: duplicate user emails exist; resolve them before creating the unique email index.",
+    );
+  }
+  try {
+    await User.createIndexes();
+  } catch (error) {
+    if (error.code === 11000) {
+      throw new Error(
+        "Startup blocked: duplicate user emails prevented creation of the unique email index.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+  await Order.createIndexes();
   await seedDatabase();
   server = app.listen(port, () => {
     console.log(`API server listening on http://localhost:${port}`);
@@ -627,9 +746,8 @@ async function shutdown(signal, error, exitCode) {
 
   const timeout = setTimeout(() => {
     console.error("Graceful shutdown timed out.");
-    process.exit(1);
+    process.exit(exitCode);
   }, 10000);
-  timeout.unref();
 
   try {
     if (server) {
@@ -643,7 +761,8 @@ async function shutdown(signal, error, exitCode) {
     process.exit(exitCode);
   } catch (shutdownError) {
     console.error("Graceful shutdown failed:", shutdownError);
-    process.exit(1);
+    clearTimeout(timeout);
+    process.exit(exitCode);
   }
 }
 

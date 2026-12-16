@@ -32,6 +32,16 @@ function Navbar() {
         </Link>
 
         <div className="d-flex align-items-center gap-2">
+          {session?.role === "admin" && (
+            <Link
+              to="/admin/orders"
+              className="btn btn-light border rounded-pill"
+              aria-label="View orders"
+            >
+              <i className="fa-solid fa-receipt" aria-hidden="true"></i>
+              <span className="d-none d-md-inline ms-2">Orders</span>
+            </Link>
+          )}
           <Link
             to="/cart"
             className="btn btn-light border rounded-pill position-relative"

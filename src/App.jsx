@@ -15,6 +15,7 @@ import AdminDashboard from "./pages/admin/Dashboard";
 import AddDish from "./pages/admin/AddDish";
 import AddRestaurant from "./pages/admin/AddRestaurant";
 import EditDish from "./pages/admin/EditDish";
+import AdminOrders from "./pages/admin/Orders";
 import NotFound from "./pages/NotFound";
 import { bootstrapAuth } from "./store/slices/authSlice";
 import { fetchDishes } from "./store/slices/productSlice";
@@ -79,6 +80,14 @@ function App() {
             element={
               <AdminRoute>
                 <AddRestaurant />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/orders"
+            element={
+              <AdminRoute>
+                <AdminOrders />
               </AdminRoute>
             }
           />

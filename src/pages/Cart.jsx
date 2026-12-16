@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import CartRow from "../components/cart/CartRow";
@@ -17,10 +18,42 @@ function Cart() {
   var cartitems = useSelector((state) => state.Cart.cartitems);
   var session = useSelector((state) => state.Auth.session); // who is logged in (null = guest)
   var count = cartitems.reduce((sum, obj) => sum + obj.quantity, 0);
+  var [deliveryAddress, setDeliveryAddress] = useState("");
+  var [contactPhoneEntry, setContactPhoneEntry] = useState(null);
+  var contactPhone =
+    contactPhoneEntry && contactPhoneEntry.userId === session?.userId
+      ? contactPhoneEntry.value
+      : session?.phone || "";
+  var [deliveryErrors, setDeliveryErrors] = useState({});
+  var [orderError, setOrderError] = useState("");
   var total = cartitems.reduce(
     (sum, obj) => sum + obj.productPrice * obj.quantity,
     0,
   );
+
+  var handleDeliveryChange = (event) => {
+    var { name, value } = event.target;
+    if (name === "deliveryAddress") setDeliveryAddress(value);
+    if (name === "contactPhone") {
+      setContactPhoneEntry({ userId: session?.userId, value });
+    }
+    setDeliveryErrors((current) => ({ ...current, [name]: "" }));
+    setOrderError("");
+  };
+
+  var validateDeliveryDetails = () => {
+    var trimmedAddress = deliveryAddress.trim();
+    var trimmedPhone = contactPhone.trim();
+    var errors = {};
+    if (trimmedAddress.length < 10 || trimmedAddress.length > 300) {
+      errors.deliveryAddress = "Enter an address between 10 and 300 characters.";
+    }
+    if (!/^[6-9]\d{9}$/.test(trimmedPhone)) {
+      errors.contactPhone = "Enter a valid 10-digit Indian mobile number.";
+    }
+    setDeliveryErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
 
   var removeNow = (item) => {
     confirmRemove(item.productName).then((result) => {
@@ -43,15 +76,20 @@ function Cart() {
       Toast.fire({ icon: "info", title: "Admin accounts cannot place orders" });
       return;
     }
+    if (!validateDeliveryDetails()) return;
     var result = await confirmOrder(total);
     if (!result.isConfirmed) return;
     try {
       var order = await dispatch(
         saveOrder(
-          cartitems.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-          })),
+          {
+            items: cartitems.map((item) => ({
+              productId: item.productId,
+              quantity: item.quantity,
+            })),
+            deliveryAddress: deliveryAddress.trim(),
+            contactPhone: contactPhone.trim(),
+          },
         ),
       ).unwrap();
       dispatch(clearcart());
@@ -62,7 +100,9 @@ function Cart() {
       });
       navigate("/home");
     } catch (error) {
-      Alert.fire({ icon: "error", title: "Could not place order", text: error });
+      var message = error.message || error;
+      setOrderError(message);
+      Alert.fire({ icon: "error", title: "Could not place order", text: message });
     }
   };
 
@@ -106,6 +146,68 @@ function Cart() {
                   <span>Total</span>
                   <span>₹{total}</span>
                 </div>
+                <div className="mb-3">
+                  <label htmlFor="deliveryAddress" className="form-label">
+                    Delivery address
+                  </label>
+                  <textarea
+                    id="deliveryAddress"
+                    name="deliveryAddress"
+                    className={
+                      "form-control" +
+                      (deliveryErrors.deliveryAddress ? " is-invalid" : "")
+                    }
+                    rows="3"
+                    maxLength="300"
+                    value={deliveryAddress}
+                    onChange={handleDeliveryChange}
+                    aria-invalid={Boolean(deliveryErrors.deliveryAddress)}
+                    aria-describedby={
+                      deliveryErrors.deliveryAddress
+                        ? "deliveryAddressError"
+                        : undefined
+                    }
+                    required
+                  />
+                  {deliveryErrors.deliveryAddress && (
+                    <div id="deliveryAddressError" className="invalid-feedback">
+                      {deliveryErrors.deliveryAddress}
+                    </div>
+                  )}
+                </div>
+                <div className="mb-3">
+                  <label htmlFor="contactPhone" className="form-label">
+                    Contact phone
+                  </label>
+                  <input
+                    id="contactPhone"
+                    name="contactPhone"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength="10"
+                    className={
+                      "form-control" +
+                      (deliveryErrors.contactPhone ? " is-invalid" : "")
+                    }
+                    value={contactPhone}
+                    onChange={handleDeliveryChange}
+                    aria-invalid={Boolean(deliveryErrors.contactPhone)}
+                    aria-describedby={
+                      deliveryErrors.contactPhone ? "contactPhoneError" : undefined
+                    }
+                    required
+                  />
+                  {deliveryErrors.contactPhone && (
+                    <div id="contactPhoneError" className="invalid-feedback">
+                      {deliveryErrors.contactPhone}
+                    </div>
+                  )}
+                </div>
+                {orderError && (
+                  <p className="alert alert-danger py-2" role="alert">
+                    {orderError}
+                  </p>
+                )}
                 <button
                   className="btn btn-brand w-100 btn-lg"
                   onClick={placeOrder}
