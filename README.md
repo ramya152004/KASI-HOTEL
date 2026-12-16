@@ -16,7 +16,8 @@ A restaurant ordering app built with React, Redux Toolkit, Express, and MongoDB.
 5. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to create the first administrator account. Do not commit `.env`.
 6. Set `TRUST_PROXY=1` only when deployed behind one trusted reverse proxy; it defaults to `false` for local development.
 7. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` to your Razorpay test-mode credentials. Keep the secret server-side and out of frontend `VITE_` variables.
-8. Optionally set `SENTRY_DSN` to enable server error reporting. Leave it empty to disable Sentry.
+8. Optionally set `GEMINI_API_KEY` and `CHAT_MODEL` to enable AI chat. `CHAT_MODEL` accepts comma-separated model names in priority order; without a key, chat uses its rule-based fallback. In Google AI Studio, choose a model and click **Get code** to find its valid model name. Keep the API key server-side.
+9. Optionally set `SENTRY_DSN` to enable server error reporting. Leave it empty to disable Sentry.
 
 The API refuses to start without a JWT secret of at least 32 characters and a MongoDB URI; production also requires an explicit `CLIENT_URL` allowlist (wildcard origins are rejected) and both Razorpay credentials. MongoDB connection selection timeout is configurable with `MONGODB_SERVER_SELECTION_TIMEOUT_MS`; Atlas connection options can also be supplied in the `MONGODB_URI`. The first API startup imports the sample restaurants and menu from `src/data/` if those MongoDB collections are empty. The admin account is created only when both admin environment variables are set. Public sign-up is disabled; admins create customer accounts with `POST /api/users`.
 
@@ -53,6 +54,7 @@ On Linux deployments with PM2 installed, start the API with `pm2 start ecosystem
 | `POST`, `PUT`, `DELETE` | `/api/dishes` | Admin |
 | `POST` | `/api/dishes/reset` | Admin |
 | `POST` | `/api/orders` | Customer |
+| `POST` | `/api/chat` | Logged in, per-user rate limited |
 | `POST` | `/api/payments/create-order` | Customer, rate limited |
 | `POST` | `/api/payments/verify` | Customer, rate limited |
 | `GET` | `/api/orders?page=1&limit=20` | Admin, paginated |
@@ -64,6 +66,10 @@ Admin-only routes require both a valid JWT and the admin role. Customer order hi
 Checkout requires a delivery address and a valid 10-digit Indian mobile number; these are stored with each order. Admins can update order status to placed, preparing, out for delivery, delivered, or cancelled.
 
 The rate-limited `POST /api/payments/create-order` accepts dish IDs and quantities plus delivery details; the server calculates the amount and returns a Razorpay order with the public key ID. After checkout, the rate-limited `POST /api/payments/verify` verifies Razorpay's HMAC signature before marking the order paid. The Razorpay key secret stays server-side. Unpaid or failed online orders are excluded from the admin active-order list.
+
+The cart defaults to Cash on Delivery. Selecting Pay Online loads Razorpay Checkout on demand, and the cart is cleared only after the server confirms the payment signature. Payment method and status are shown in customer and admin order history.
+
+`POST /api/chat` accepts a message and up to six short history entries. It can use the configured Gemini model list or answer with a rule-based fallback. When Gemini is enabled, the server sends the message, recent conversation, menu data, and only the authenticated user's last five orders; it excludes contact details, delivery addresses, and other users' data.
 
 ## Frontend structure
 

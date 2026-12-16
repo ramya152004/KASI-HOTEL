@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { fetchMyOrders } from "../store/slices/orderSlice";
 import { formatOrderStatus } from "../utils/orderStatus";
+import {
+  formatPaymentMethod,
+  formatPaymentStatus,
+} from "../utils/paymentStatus";
 
 function Profile() {
   var dispatch = useDispatch();
@@ -66,6 +70,14 @@ function Profile() {
             <p className="small mb-2">
               <span className="text-muted">Contact: </span>
               {order.contactPhone || user.phone || "Not provided"}
+            </p>
+            <p className="small mb-1">
+              <span className="text-muted">Payment method: </span>
+              {formatPaymentMethod(order.paymentMethod)}
+            </p>
+            <p className="small mb-2">
+              <span className="text-muted">Payment status: </span>
+              {formatPaymentStatus(order.paymentStatus, order.paymentMethod)}
             </p>
             <strong>Total: ₹{order.total}</strong>
           </div>

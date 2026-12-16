@@ -13,6 +13,39 @@ export const placeOrder = createAsyncThunk(
   },
 );
 
+export const createPaymentOrder = createAsyncThunk(
+  "orders/createPaymentOrder",
+  async ({ items, deliveryAddress, contactPhone }, { rejectWithValue }) => {
+    try {
+      return await apiPost("/payments/create-order", {
+        items,
+        deliveryAddress,
+        contactPhone,
+      });
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
+export const verifyPayment = createAsyncThunk(
+  "orders/verifyPayment",
+  async (
+    { razorpay_order_id, razorpay_payment_id, razorpay_signature },
+    { rejectWithValue },
+  ) => {
+    try {
+      return await apiPost("/payments/verify", {
+        razorpay_order_id,
+        razorpay_payment_id,
+        razorpay_signature,
+      });
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  },
+);
+
 export const fetchMyOrders = createAsyncThunk(
   "orders/fetchMyOrders",
   async ({ page = 1, limit = 20 } = {}) =>
@@ -125,6 +158,13 @@ const OrderSlice = createSlice({
       })
       .addCase(placeOrder.fulfilled, (state, action) => {
         state.orderList.unshift(action.payload);
+      })
+      .addCase(verifyPayment.fulfilled, (state, action) => {
+        const index = state.orderList.findIndex(
+          (order) => order.orderId === action.payload.orderId,
+        );
+        if (index >= 0) state.orderList[index] = action.payload;
+        else state.orderList.unshift(action.payload);
       });
   },
 });

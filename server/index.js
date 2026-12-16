@@ -13,8 +13,15 @@ import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import Razorpay from "razorpay";
 import { requireAdmin, requireUser, publicUser } from "./authMiddleware.js";
+import {
+  createChatHandler,
+  createChatRateLimiter,
+} from "./chatService.js";
+import { createCorsOptions, rejectDisallowedPreflight } from "./corsConfig.js";
 import { Counter, Dish, Order, Restaurant, User } from "./models.js";
+import { createOrderStatusHandler } from "./orderStatusRoute.js";
 import { scrubSentryBreadcrumb, scrubSentryEvent } from "./sentryPrivacy.js";
+import { parseChatModels } from "./geminiProvider.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 5000;
@@ -27,6 +34,8 @@ const razorpayClient =
   razorpayKeyId && razorpayKeySecret
     ? new Razorpay({ key_id: razorpayKeyId, key_secret: razorpayKeySecret })
     : null;
+const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || "";
+const chatModels = parseChatModels(process.env.CHAT_MODEL);
 const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 const allowedOrigins = (process.env.CLIENT_URL || "")
   .split(",")
@@ -36,14 +45,6 @@ const dataPath = (filename) =>
   fileURLToPath(new URL(`../src/data/${filename}`, import.meta.url));
 const defaultPageSize = 20;
 const maxPageSize = 100;
-const allowedOrderStatuses = new Set([
-  "pending",
-  "placed",
-  "preparing",
-  "out_for_delivery",
-  "delivered",
-  "cancelled",
-]);
 let server;
 let shuttingDown = false;
 
@@ -74,13 +75,18 @@ const loginRateLimit = rateLimit({
   legacyHeaders: false,
   message: { message: "Too many login attempts. Please try again in 15 minutes." },
 });
+const chatRateLimit = createChatRateLimiter();
+const chatHandler = createChatHandler({
+  Dish,
+  Restaurant,
+  Order,
+  apiKey: geminiApiKey,
+  models: chatModels,
+});
 
 app.use(helmet());
-app.use(cors({
-  origin(origin, callback) {
-    callback(null, !origin || allowedOrigins.includes(origin));
-  },
-}));
+app.use(cors(createCorsOptions(allowedOrigins)));
+app.use(rejectDisallowedPreflight);
 app.use("/api", apiRateLimit);
 app.use(express.json({ limit: "100kb" }));
 const sanitizeRequest = mongoSanitize();
@@ -305,6 +311,8 @@ app.post("/api/auth/login", loginRateLimit, async (req, res) => {
 app.get("/api/auth/me", requireUser, (req, res) => {
   res.json(publicUser(req.user));
 });
+
+app.post("/api/chat", requireUser, chatRateLimit, chatHandler);
 
 app.post("/api/users", requireUser, requireAdmin, async (req, res) => {
   const body = req.body || {};
@@ -680,25 +688,15 @@ app.get("/api/orders", requireUser, requireAdmin, async (req, res) => {
   });
 });
 
-app.patch("/api/orders/:orderId/status", requireUser, requireAdmin, async (req, res) => {
-  const { orderId } = req.params;
-  const { status } = req.body || {};
-  if (!mongoose.isValidObjectId(orderId) || typeof status !== "string" || !allowedOrderStatuses.has(status)) {
-    return res.status(400).json({ message: "Enter a valid order ID and status." });
-  }
-
-  const order = await Order.findByIdAndUpdate(
-    orderId,
-    { status },
-    { new: true, runValidators: true },
-  )
-    .populate("customer", "name email phone role")
-    .lean();
-  if (!order) {
-    return res.status(404).json({ message: "Order not found." });
-  }
-  return res.json(publicOrder(order));
-});
+app.patch(
+  "/api/orders/:orderId/status",
+  requireUser,
+  requireAdmin,
+  createOrderStatusHandler({
+    Order,
+    serializeOrder: publicOrder,
+  }),
+);
 
 app.use("/api", (req, res) =>
   res.status(404).json({ message: "API route not found." }),

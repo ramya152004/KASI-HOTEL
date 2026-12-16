@@ -9,6 +9,10 @@ import {
   formatOrderStatus,
   orderStatusOptions,
 } from "../../utils/orderStatus";
+import {
+  formatPaymentMethod,
+  formatPaymentStatus,
+} from "../../utils/paymentStatus";
 
 const pageSize = 20;
 
@@ -123,6 +127,17 @@ function Orders() {
                         ))}
                       </ul>
                       <p className="fw-bold mt-2 mb-0">Total: ₹{order.total}</p>
+                      <p className="small mt-1 mb-0">
+                        <span className="text-muted">Payment method: </span>
+                        {formatPaymentMethod(order.paymentMethod)}
+                      </p>
+                      <p className="small mb-0">
+                        <span className="text-muted">Payment status: </span>
+                        {formatPaymentStatus(
+                          order.paymentStatus,
+                          order.paymentMethod,
+                        )}
+                      </p>
                     </div>
 
                     <div className="col-12 col-md-6">

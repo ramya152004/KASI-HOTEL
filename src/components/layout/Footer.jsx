@@ -42,7 +42,9 @@ function Footer() {
           </div>
         </div>
         <hr className="border-secondary" />
-        <p className="small mb-0">Demo only. No real orders or payments.</p>
+        <p className="small mb-0">
+          Demo project. Use Razorpay test credentials for online checkout.
+        </p>
       </div>
     </footer>
   );

@@ -3,7 +3,11 @@ import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import CartRow from "../components/cart/CartRow";
 import { clearcart, removefromcart } from "../store/slices/CartSlice";
-import { placeOrder as saveOrder } from "../store/slices/orderSlice";
+import {
+  createPaymentOrder,
+  placeOrder as saveOrder,
+  verifyPayment,
+} from "../store/slices/orderSlice";
 import {
   Alert,
   Toast,
@@ -11,6 +15,38 @@ import {
   confirmOrder,
   confirmRemove,
 } from "../utils/alerts";
+
+var razorpayScriptPromise;
+var razorpayCheckoutUrl = "https://checkout.razorpay.com/v1/checkout.js";
+
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      var script = document.createElement("script");
+      var fail = () => {
+        script.remove();
+        reject(
+          new Error(
+            "Razorpay Checkout could not be loaded. Check your connection or browser settings and retry.",
+          ),
+        );
+      };
+      script.src = razorpayCheckoutUrl;
+      script.async = true;
+      script.onload = () => {
+        if (window.Razorpay) resolve(window.Razorpay);
+        else fail();
+      };
+      script.onerror = fail;
+      document.body.appendChild(script);
+    }).catch((error) => {
+      razorpayScriptPromise = undefined;
+      throw error;
+    });
+  }
+  return razorpayScriptPromise;
+}
 
 function Cart() {
   var dispatch = useDispatch();
@@ -26,6 +62,9 @@ function Cart() {
       : session?.phone || "";
   var [deliveryErrors, setDeliveryErrors] = useState({});
   var [orderError, setOrderError] = useState("");
+  var [paymentMethod, setPaymentMethod] = useState("COD");
+  var [isProcessing, setIsProcessing] = useState(false);
+  var [pendingVerification, setPendingVerification] = useState(null);
   var total = cartitems.reduce(
     (sum, obj) => sum + obj.productPrice * obj.quantity,
     0,
@@ -66,6 +105,114 @@ function Cart() {
     });
   };
 
+  var verifyCheckoutPayment = async (paymentResponse) => {
+    setPendingVerification(paymentResponse);
+    setIsProcessing(true);
+    setOrderError("");
+    var order;
+    try {
+      order = await dispatch(
+        verifyPayment({
+          razorpay_order_id: paymentResponse.razorpay_order_id,
+          razorpay_payment_id: paymentResponse.razorpay_payment_id,
+          razorpay_signature: paymentResponse.razorpay_signature,
+        }),
+      ).unwrap();
+    } catch {
+      setOrderError(
+        "Payment could not be verified yet. Your cart is unchanged. Retry verification before placing another order.",
+      );
+      setIsProcessing(false);
+      return;
+    }
+
+    setPendingVerification(null);
+    setIsProcessing(false);
+    dispatch(clearcart());
+    await Alert.fire({
+      icon: "success",
+      title: "Payment confirmed!",
+      text: `Order #${order.orderId.slice(-8)} paid. Total: ₹${order.total}.`,
+    });
+    navigate("/home");
+  };
+
+  var payOnline = async () => {
+    setIsProcessing(true);
+    setOrderError("");
+    try {
+      var RazorpayCheckout = await loadRazorpayCheckout();
+      var paymentOrder = await dispatch(
+        createPaymentOrder({
+          items: cartitems.map((item) => ({
+            productId: item.productId,
+            quantity: item.quantity,
+          })),
+          deliveryAddress: deliveryAddress.trim(),
+          contactPhone: contactPhone.trim(),
+        }),
+      ).unwrap();
+      if (
+        !paymentOrder.keyId ||
+        !paymentOrder.razorpayOrderId ||
+        !Number.isSafeInteger(paymentOrder.amount) ||
+        !paymentOrder.currency
+      ) {
+        throw new Error("The payment service returned an invalid order.");
+      }
+
+      var verificationStarted = false;
+      var paymentFailed = false;
+      var checkout = new RazorpayCheckout({
+        key: paymentOrder.keyId,
+        amount: paymentOrder.amount,
+        currency: paymentOrder.currency,
+        order_id: paymentOrder.razorpayOrderId,
+        name: "Sky Park Cafe",
+        description: "Food order payment",
+        prefill: {
+          name: session.name || "",
+          contact: contactPhone.trim(),
+        },
+        handler: async (response) => {
+          verificationStarted = true;
+          await verifyCheckoutPayment(response);
+        },
+        modal: {
+          ondismiss: () => {
+            if (!verificationStarted && !paymentFailed) {
+              setOrderError(
+                "Payment window closed before payment completed. Your cart is unchanged. Retry when ready.",
+              );
+              setIsProcessing(false);
+            }
+          },
+        },
+      });
+      checkout.on("payment.failed", () => {
+        paymentFailed = true;
+        setOrderError(
+          "Payment failed. Your cart is unchanged. You can retry online payment.",
+        );
+        setIsProcessing(false);
+      });
+      checkout.open();
+    } catch (error) {
+      var message = error.message || error;
+      setOrderError(message);
+      setIsProcessing(false);
+    }
+  };
+
+  var retryPayment = () => {
+    if (isProcessing) return;
+    if (pendingVerification) {
+      verifyCheckoutPayment(pendingVerification);
+    } else {
+      payOnline();
+    }
+  };
+
   var placeOrder = async () => {
     // login is kept in Redux (state.Auth.session), not in localStorage "isLoggedin"
     if (!session) {
@@ -77,8 +224,14 @@ function Cart() {
       return;
     }
     if (!validateDeliveryDetails()) return;
+    if (isProcessing || pendingVerification) return;
+    if (paymentMethod === "ONLINE") {
+      payOnline();
+      return;
+    }
     var result = await confirmOrder(total);
     if (!result.isConfirmed) return;
+    setIsProcessing(true);
     try {
       var order = await dispatch(
         saveOrder(
@@ -103,6 +256,8 @@ function Cart() {
       var message = error.message || error;
       setOrderError(message);
       Alert.fire({ icon: "error", title: "Could not place order", text: message });
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -203,16 +358,74 @@ function Cart() {
                     </div>
                   )}
                 </div>
+                <fieldset
+                  className="mb-3"
+                  disabled={isProcessing || Boolean(pendingVerification)}
+                >
+                  <legend className="form-label">Payment method</legend>
+                  <div className="form-check">
+                    <input
+                      id="paymentCod"
+                      className="form-check-input"
+                      type="radio"
+                      name="paymentMethod"
+                      value="COD"
+                      checked={paymentMethod === "COD"}
+                      onChange={() => {
+                        setPaymentMethod("COD");
+                        setOrderError("");
+                      }}
+                    />
+                    <label className="form-check-label" htmlFor="paymentCod">
+                      Cash on Delivery
+                    </label>
+                  </div>
+                  <div className="form-check">
+                    <input
+                      id="paymentOnline"
+                      className="form-check-input"
+                      type="radio"
+                      name="paymentMethod"
+                      value="ONLINE"
+                      checked={paymentMethod === "ONLINE"}
+                      onChange={() => {
+                        setPaymentMethod("ONLINE");
+                        setOrderError("");
+                      }}
+                    />
+                    <label className="form-check-label" htmlFor="paymentOnline">
+                      Pay Online
+                    </label>
+                  </div>
+                </fieldset>
                 {orderError && (
-                  <p className="alert alert-danger py-2" role="alert">
-                    {orderError}
-                  </p>
+                  <div className="alert alert-danger py-2" role="alert">
+                    <p className="mb-2">{orderError}</p>
+                    {paymentMethod === "ONLINE" && (
+                      <button
+                        type="button"
+                        className="btn btn-outline-danger btn-sm"
+                        onClick={retryPayment}
+                        disabled={isProcessing}
+                      >
+                        {pendingVerification
+                          ? "Retry verification"
+                          : "Retry payment"}
+                      </button>
+                    )}
+                  </div>
                 )}
                 <button
                   className="btn btn-brand w-100 btn-lg"
+                  type="button"
                   onClick={placeOrder}
+                  disabled={isProcessing || Boolean(pendingVerification)}
                 >
-                  Place order
+                  {isProcessing
+                    ? "Processing..."
+                    : paymentMethod === "ONLINE"
+                      ? "Pay online"
+                      : "Place order"}
                 </button>
               </div>
             </div>
