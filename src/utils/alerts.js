@@ -120,23 +120,18 @@ export function confirmLogout() {
   });
 }
 
-// dialog with three buttons: Login / Create account / Cancel.
-// "from" is the page to come back to after the login (for example "/cart")
-export function askLoginOrSignup(navigate, from) {
+// "from" is the page to return to after login (for example "/cart")
+export function askLogin(navigate, from) {
   Alert.fire({
     title: "Login to continue",
-    text: "Please login or create an account to place your order.",
+    text: "Please login to place your order.",
     icon: "info",
-    showDenyButton: true,
     showCancelButton: true,
     confirmButtonText: "Login",
-    denyButtonText: "Create account",
   }).then((result) => {
     var state = { from: from, message: "Please login to continue ordering" };
     if (result.isConfirmed) {
       navigate("/login", { state: state });
-    } else if (result.isDenied) {
-      navigate("/register", { state: state });
     }
   });
 }

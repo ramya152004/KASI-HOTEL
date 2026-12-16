@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { fetchMyOrders } from "../store/slices/orderSlice";
 
@@ -6,13 +6,15 @@ function Profile() {
   var dispatch = useDispatch();
   var user = useSelector((state) => state.Auth.session);
   var orders = useSelector((state) => state.Order.orderList);
+  var pagination = useSelector((state) => state.Order.pagination);
   var orderStatus = useSelector((state) => state.Order.status);
+  var [page, setPage] = useState(1);
 
   useEffect(() => {
     if (user) {
-      dispatch(fetchMyOrders());
+      dispatch(fetchMyOrders({ page: page, limit: 20 }));
     }
-  }, [dispatch, user]);
+  }, [dispatch, user, page]);
 
   if (!user) return null;
 
@@ -60,6 +62,27 @@ function Profile() {
           </div>
         ))}
       </div>
+      {pagination.totalPages > 1 && (
+        <div className="d-flex justify-content-between align-items-center mt-3">
+          <button
+            className="btn btn-light border"
+            disabled={page <= 1 || orderStatus === "loading"}
+            onClick={() => setPage(page - 1)}
+          >
+            Previous
+          </button>
+          <span className="small text-muted">
+            Page {pagination.page} of {pagination.totalPages}
+          </span>
+          <button
+            className="btn btn-light border"
+            disabled={page >= pagination.totalPages || orderStatus === "loading"}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
     </div>
   );
 }

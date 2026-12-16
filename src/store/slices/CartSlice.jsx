@@ -1,8 +1,18 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { load } from "../../utils/storage";
 
+function currentSession() {
+  return load("skypark_session", null);
+}
+
+function cartStorageKey() {
+  var session = currentSession();
+  var userId = session?.userId || session?._id || session?.id;
+  return userId ? `skypark_cart_${String(userId)}` : "skypark_cart_guest";
+}
+
 function loadCart() {
-  var saved = load("skypark_cart", []);
+  var saved = load(cartStorageKey(), []);
   return Array.isArray(saved) ? saved : [];
 }
 
@@ -12,6 +22,9 @@ var CartSlice = createSlice({
     cartitems: loadCart(),
   },
   reducers: {
+    setcart: (state, action) => {
+      state.cartitems = Array.isArray(action.payload) ? action.payload : [];
+    },
     addtocart: (state, action) => {
       var ind = state.cartitems.findIndex(
         (obj) => obj.productId == action.payload.productId,
@@ -41,6 +54,6 @@ var CartSlice = createSlice({
   },
 });
 
-export const { addtocart, decreasecart, removefromcart, clearcart } =
+export const { setcart, addtocart, decreasecart, removefromcart, clearcart } =
   CartSlice.actions;
 export default CartSlice.reducer;

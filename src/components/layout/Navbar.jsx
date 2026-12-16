@@ -65,14 +65,9 @@ function Navbar() {
               </button>
             </>
           ) : (
-            <>
-              <Link to="/login" className="btn btn-outline-brand rounded-pill">
-                Login
-              </Link>
-              <Link to="/register" className="btn btn-brand rounded-pill">
-                Sign up
-              </Link>
-            </>
+            <Link to="/login" className="btn btn-outline-brand rounded-pill">
+              Login
+            </Link>
           )}
         </div>
       </div>

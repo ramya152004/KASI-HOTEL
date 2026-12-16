@@ -6,7 +6,6 @@ import ProtectedRoute from "./routes/ProtectedRoute";
 import AdminRoute from "./routes/AdminRoute";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
-import Register from "./pages/Register";
 import Home from "./pages/Home";
 import Category from "./pages/Category";
 import Restaurant from "./pages/Restaurant";
@@ -14,6 +13,7 @@ import Cart from "./pages/Cart";
 import Profile from "./pages/Profile";
 import AdminDashboard from "./pages/admin/Dashboard";
 import AddDish from "./pages/admin/AddDish";
+import AddRestaurant from "./pages/admin/AddRestaurant";
 import EditDish from "./pages/admin/EditDish";
 import NotFound from "./pages/NotFound";
 import { bootstrapAuth } from "./store/slices/authSlice";
@@ -46,7 +46,6 @@ function App() {
         {/* pages without Navbar / Footer */}
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
 
         {/* pages with Navbar, Footer and BottomNav (Layout shows them) */}
         <Route element={<Layout />}>
@@ -72,6 +71,14 @@ function App() {
             element={
               <AdminRoute>
                 <AdminDashboard />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/restaurants/add"
+            element={
+              <AdminRoute>
+                <AddRestaurant />
               </AdminRoute>
             }
           />

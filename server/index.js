@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import bcrypt from "bcryptjs";
 import cors from "cors";
 import express from "express";
+import * as Sentry from "@sentry/node";
+import mongoSanitize from "express-mongo-sanitize";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
@@ -12,22 +15,106 @@ import { Counter, Dish, Order, Restaurant, User } from "./models.js";
 
 const app = express();
 const port = Number(process.env.PORT) || 5000;
-const frontendOrigin = process.env.CORS_ORIGIN || "http://localhost:5173";
+const sentryEnabled = Boolean(process.env.SENTRY_DSN);
+const allowedOrigins = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 const dataPath = (filename) =>
   fileURLToPath(new URL(`../src/data/${filename}`, import.meta.url));
+const defaultPageSize = 20;
+const maxPageSize = 100;
+let server;
+let shuttingDown = false;
+
+if (sentryEnabled) {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN,
+    environment: process.env.NODE_ENV || "development",
+  });
+}
+
+const apiRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.originalUrl.split("?")[0] === "/api/auth/login",
+  message: { message: "Too many API requests. Please try again later." },
+});
+const loginRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many login attempts. Please try again in 15 minutes." },
+});
 
 app.use(helmet());
-app.use(cors({ origin: frontendOrigin }));
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, !origin || allowedOrigins.includes(origin));
+  },
+}));
+app.use("/api", apiRateLimit);
 app.use(express.json({ limit: "100kb" }));
+const sanitizeRequest = mongoSanitize();
+app.use((req, res, next) => {
+  const sanitizableRequest = Object.create(req);
+  Object.defineProperty(sanitizableRequest, "query", {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: { ...req.query },
+  });
+  sanitizeRequest(sanitizableRequest, res, (error) => {
+    if (error) return next(error);
+    Object.defineProperty(req, "query", {
+      configurable: true,
+      enumerable: true,
+      value: sanitizableRequest.query,
+    });
+    return next();
+  });
+});
 
 function createToken(user) {
   return jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
+    algorithm: "HS256",
+    expiresIn: "1d",
   });
 }
 
 function validEmail(email) {
   return typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function getPagination(query) {
+  const parsePositiveInteger = (value, fallback) => {
+    if (value === undefined) return fallback;
+    if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  };
+  const page = parsePositiveInteger(query.page, 1);
+  const requestedLimit = parsePositiveInteger(query.limit, defaultPageSize);
+  const limit =
+    requestedLimit === null ? null : Math.min(requestedLimit, maxPageSize);
+  const skip = page === null || limit === null ? null : (page - 1) * limit;
+
+  if (page === null || limit === null || !Number.isSafeInteger(skip)) {
+    return null;
+  }
+  return { page, limit, skip };
+}
+
+function paginationMetadata(page, limit, total) {
+  return {
+    page,
+    limit,
+    total,
+    totalPages: Math.ceil(total / limit),
+  };
 }
 
 async function seedDatabase() {
@@ -40,6 +127,15 @@ async function seedDatabase() {
   if ((await Dish.countDocuments()) === 0) {
     await Dish.insertMany(dishes);
   }
+  const lastRestaurant = await Restaurant.findOne()
+    .sort({ restaurantId: -1 })
+    .select("restaurantId")
+    .lean();
+  await Counter.updateOne(
+    { _id: "restaurant" },
+    { $max: { value: lastRestaurant?.restaurantId || 0 } },
+    { upsert: true },
+  );
   const lastDish = await Dish.findOne().sort({ productId: -1 }).select("productId").lean();
   await Counter.updateOne(
     { _id: "dish" },
@@ -66,45 +162,29 @@ async function seedDatabase() {
   }
 }
 
-app.get("/api/health", (req, res) => {
-  res.json({ status: "ok", database: mongoose.connection.readyState === 1 ? "connected" : "disconnected" });
-});
+function healthCheck(req, res) {
+  const connected = mongoose.connection.readyState === 1;
+  return res
+    .status(connected ? 200 : 503)
+    .json({ status: connected ? "ok" : "unavailable", database: connected ? "connected" : "disconnected" });
+}
 
-app.post("/api/auth/register", async (req, res) => {
-  const { name, email, phone, password } = req.body || {};
-  if (
-    typeof name !== "string" ||
-    name.trim().length < 2 ||
-    !validEmail(email) ||
-    typeof phone !== "string" ||
-    !/^[6-9]\d{9}$/.test(phone.trim()) ||
-    typeof password !== "string" ||
-    password.length < 8 ||
-    Buffer.byteLength(password, "utf8") > 72
-  ) {
-    return res.status(400).json({ message: "Enter valid account details and a password between 8 and 72 UTF-8 bytes." });
-  }
+app.get("/health", healthCheck);
+app.get("/api/health", healthCheck);
 
-  const normalizedEmail = email.trim().toLowerCase();
-  if (await User.exists({ email: normalizedEmail })) {
-    return res.status(409).json({ message: "This email is already registered. Please login." });
-  }
-
-  const user = await User.create({
-    name: name.trim(),
-    email: normalizedEmail,
-    phone: phone.trim(),
-    passwordHash: await bcrypt.hash(password, 12),
-  });
-  return res.status(201).json({ user: publicUser(user), token: createToken(user) });
-});
-
-app.post("/api/auth/login", async (req, res) => {
+app.post("/api/auth/login", loginRateLimit, async (req, res) => {
   const body = req.body || {};
-  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-  const password = typeof body.password === "string" ? body.password : "";
+  if (
+    typeof body.email !== "string" ||
+    !validEmail(body.email.trim()) ||
+    typeof body.password !== "string"
+  ) {
+    return res.status(400).json({ message: "Enter a valid email and password." });
+  }
+  const email = body.email.trim().toLowerCase();
+  const password = body.password;
   if (Buffer.byteLength(password, "utf8") > 72) {
-    return res.status(401).json({ message: "Wrong email or password." });
+    return res.status(400).json({ message: "Password must be no more than 72 UTF-8 bytes." });
   }
   const user = await User.findOne({ email }).select("+passwordHash");
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
@@ -117,12 +197,137 @@ app.get("/api/auth/me", requireUser, (req, res) => {
   res.json(publicUser(req.user));
 });
 
+app.post("/api/users", requireUser, requireAdmin, async (req, res) => {
+  const body = req.body || {};
+  if (
+    typeof body.name !== "string" ||
+    body.name.trim().length < 2 ||
+    typeof body.email !== "string" ||
+    !validEmail(body.email.trim()) ||
+    typeof body.phone !== "string" ||
+    !/^[6-9]\d{9}$/.test(body.phone.trim()) ||
+    typeof body.password !== "string" ||
+    Buffer.byteLength(body.password, "utf8") < 8 ||
+    Buffer.byteLength(body.password, "utf8") > 72
+  ) {
+    return res.status(400).json({
+      message: "Enter valid account details and a password between 8 and 72 UTF-8 bytes.",
+    });
+  }
+
+  const email = body.email.trim().toLowerCase();
+  if (await User.exists({ email })) {
+    return res.status(409).json({ message: "This email is already registered." });
+  }
+
+  const user = await User.create({
+    name: body.name.trim(),
+    email,
+    phone: body.phone.trim(),
+    passwordHash: await bcrypt.hash(body.password, 12),
+    role: "customer",
+  });
+  return res.status(201).json(publicUser(user));
+});
+
 app.get("/api/restaurants", async (req, res) => {
   res.json(await Restaurant.find().sort({ restaurantId: 1 }).lean());
 });
 
+function validateRestaurant(body = {}) {
+  const rating = Number(body.rating);
+  const costForTwo = Number(body.costForTwo);
+  const deliveryFee = Number(body.deliveryFee);
+  const freeDeliveryAbove = Number(body.freeDeliveryAbove);
+  const minOrder = Number(body.minOrder);
+  const cuisines = body.cuisines;
+  const serviceablePincodes = body.serviceablePincodes;
+
+  if (
+    typeof body.name !== "string" ||
+    body.name.trim().length < 2 ||
+    typeof body.image !== "string" ||
+    !body.image.trim() ||
+    !Array.isArray(cuisines) ||
+    cuisines.length === 0 ||
+    cuisines.some((cuisine) => typeof cuisine !== "string" || !cuisine.trim()) ||
+    !Number.isFinite(rating) ||
+    rating < 0 ||
+    rating > 5 ||
+    typeof body.deliveryTime !== "string" ||
+    !body.deliveryTime.trim() ||
+    !Number.isFinite(costForTwo) ||
+    costForTwo < 0 ||
+    typeof body.area !== "string" ||
+    !body.area.trim() ||
+    typeof body.address !== "string" ||
+    !body.address.trim() ||
+    typeof body.pureVeg !== "boolean" ||
+    !Array.isArray(serviceablePincodes) ||
+    serviceablePincodes.length === 0 ||
+    serviceablePincodes.some((pincode) => !/^\d{6}$/.test(String(pincode))) ||
+    !Number.isFinite(deliveryFee) ||
+    deliveryFee < 0 ||
+    !Number.isFinite(freeDeliveryAbove) ||
+    freeDeliveryAbove < 0 ||
+    !Number.isFinite(minOrder) ||
+    minOrder < 0
+  ) {
+    return null;
+  }
+
+  return {
+    name: body.name.trim(),
+    image: body.image.trim(),
+    cuisines: cuisines.map((cuisine) => cuisine.trim()),
+    rating,
+    deliveryTime: body.deliveryTime.trim(),
+    costForTwo,
+    area: body.area.trim(),
+    address: body.address.trim(),
+    pureVeg: body.pureVeg,
+    isOpen: true,
+    serviceablePincodes: serviceablePincodes.map(String),
+    deliveryFee,
+    freeDeliveryAbove,
+    minOrder,
+  };
+}
+
+app.post("/api/restaurants", requireUser, requireAdmin, async (req, res) => {
+  const restaurant = validateRestaurant(req.body);
+  if (!restaurant) {
+    return res.status(400).json({ message: "Enter valid restaurant details." });
+  }
+  const counter = await Counter.findOneAndUpdate(
+    { _id: "restaurant" },
+    { $inc: { value: 1 } },
+    { new: true, upsert: true },
+  );
+  const created = await Restaurant.create({
+    ...restaurant,
+    restaurantId: counter.value,
+  });
+  return res.status(201).json(created.toObject());
+});
+
 app.get("/api/dishes", async (req, res) => {
-  res.json(await Dish.find().sort({ productId: 1 }).lean());
+  const pagination = getPagination(req.query);
+  if (!pagination) {
+    return res.status(400).json({ message: "page and limit must be positive integers." });
+  }
+  const [items, total] = await Promise.all([
+    Dish.find()
+      .sort({ productId: 1 })
+      .skip(pagination.skip)
+      .limit(pagination.limit)
+      .lean(),
+    Dish.countDocuments(),
+  ]);
+  return res.json({
+    items,
+    pagination: paginationMetadata(pagination.page, pagination.limit, total),
+  });
 });
 
 function validateDish(body = {}) {
@@ -279,15 +484,73 @@ app.get("/api/orders/me", requireUser, async (req, res) => {
   if (req.user.role !== "customer") {
     return res.status(403).json({ message: "Customer access is required." });
   }
-  const orders = await Order.find({ customer: req.user._id })
-    .sort({ createdAt: -1 })
+  const pagination = getPagination(req.query);
+  if (!pagination) {
+    return res.status(400).json({ message: "page and limit must be positive integers." });
+  }
+  const filter = { customer: req.user._id };
+  const [orders, total] = await Promise.all([
+    Order.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(pagination.skip)
+      .limit(pagination.limit)
+      .select("-customer")
+      .lean(),
+    Order.countDocuments(filter),
+  ]);
+  return res.json({
+    items: orders.map((order) => ({ ...order, orderId: order._id.toString() })),
+    pagination: paginationMetadata(pagination.page, pagination.limit, total),
+  });
+});
+
+app.get("/api/orders", requireUser, requireAdmin, async (req, res) => {
+  const pagination = getPagination(req.query);
+  if (!pagination) {
+    return res.status(400).json({ message: "page and limit must be positive integers." });
+  }
+  const [orders, total] = await Promise.all([
+    Order.find()
+      .sort({ createdAt: -1 })
+      .skip(pagination.skip)
+      .limit(pagination.limit)
+      .populate("customer", "name email phone role")
+      .lean(),
+    Order.countDocuments(),
+  ]);
+  return res.json({
+    items: orders.map((order) => ({ ...order, orderId: order._id.toString() })),
+    pagination: paginationMetadata(pagination.page, pagination.limit, total),
+  });
+});
+
+app.patch("/api/orders/:orderId/status", requireUser, requireAdmin, async (req, res) => {
+  const { orderId } = req.params;
+  const { status } = req.body || {};
+  const allowedStatuses = ["pending", "preparing", "delivered", "cancelled"];
+  if (!mongoose.isValidObjectId(orderId) || typeof status !== "string" || !allowedStatuses.includes(status)) {
+    return res.status(400).json({ message: "Enter a valid order ID and status." });
+  }
+
+  const order = await Order.findByIdAndUpdate(
+    orderId,
+    { status },
+    { new: true, runValidators: true },
+  )
     .select("-customer")
     .lean();
-  return res.json(orders.map((order) => ({ ...order, orderId: order._id.toString() })));
+  if (!order) {
+    return res.status(404).json({ message: "Order not found." });
+  }
+  return res.json({ ...order, orderId: order._id.toString() });
 });
 
 app.use((err, req, res, next) => {
-  console.error(err);
+  console.error("API request failed", {
+    method: req.method,
+    path: req.path,
+    error: err,
+  });
   if (res.headersSent) {
     return next(err);
   }
@@ -297,12 +560,35 @@ app.use((err, req, res, next) => {
   if (err.name === "ValidationError" || err.name === "CastError") {
     return res.status(400).json({ message: "The submitted data is invalid." });
   }
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({ message: "The request body is too large." });
+  }
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({ message: "The request body must be valid JSON." });
+  }
+  const status = Number(err.status || err.statusCode);
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    return res.status(status).json({ message: "The request could not be processed." });
+  }
+  if (sentryEnabled) {
+    Sentry.captureException(err);
+  }
   return res.status(500).json({ message: "An unexpected server error occurred." });
 });
 
 async function start() {
   if (!process.env.MONGODB_URI || !process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
     throw new Error("Set MONGODB_URI and a JWT_SECRET of at least 32 characters in .env.");
+  }
+  if (allowedOrigins.length === 0 || allowedOrigins.some((origin) => {
+    try {
+      const parsed = new URL(origin);
+      return !["http:", "https:"].includes(parsed.protocol) || parsed.origin !== origin;
+    } catch {
+      return true;
+    }
+  })) {
+    throw new Error("Set CLIENT_URL to one or more comma-separated HTTP(S) origins without paths.");
   }
   if (Boolean(process.env.ADMIN_EMAIL) !== Boolean(process.env.ADMIN_PASSWORD)) {
     throw new Error("Set both ADMIN_EMAIL and ADMIN_PASSWORD to create the administrator account.");
@@ -315,14 +601,59 @@ async function start() {
   ) {
     throw new Error("Use a valid ADMIN_EMAIL and an ADMIN_PASSWORD between 8 and 72 UTF-8 bytes.");
   }
-  await mongoose.connect(process.env.MONGODB_URI);
+  const serverSelectionTimeoutMS = Number(
+    process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS || 10000,
+  );
+  if (!Number.isInteger(serverSelectionTimeoutMS) || serverSelectionTimeoutMS < 1000) {
+    throw new Error("MONGODB_SERVER_SELECTION_TIMEOUT_MS must be an integer of at least 1000.");
+  }
+  await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS });
+  await Promise.all([User.createIndexes(), Order.createIndexes()]);
   await seedDatabase();
-  app.listen(port, () => {
+  server = app.listen(port, () => {
     console.log(`API server listening on http://localhost:${port}`);
   });
 }
 
-start().catch((error) => {
-  console.error("Could not start the API server:", error);
-  process.exitCode = 1;
-});
+async function shutdown(signal, error, exitCode) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (error) {
+    console.error(`Shutting down after ${signal}:`, error);
+    if (sentryEnabled) Sentry.captureException(error);
+  } else {
+    console.log(`Received ${signal}; shutting down gracefully.`);
+  }
+
+  const timeout = setTimeout(() => {
+    console.error("Graceful shutdown timed out.");
+    process.exit(1);
+  }, 10000);
+  timeout.unref();
+
+  try {
+    if (server) {
+      await new Promise((resolve, reject) => {
+        server.close((closeError) => (closeError ? reject(closeError) : resolve()));
+      });
+    }
+    await mongoose.disconnect();
+    if (sentryEnabled) await Sentry.flush(2000);
+    clearTimeout(timeout);
+    process.exit(exitCode);
+  } catch (shutdownError) {
+    console.error("Graceful shutdown failed:", shutdownError);
+    process.exit(1);
+  }
+}
+
+process.on("SIGTERM", () => void shutdown("SIGTERM", null, 0));
+process.on("SIGINT", () => void shutdown("SIGINT", null, 0));
+process.on("unhandledRejection", (error) =>
+  void shutdown("unhandledRejection", error, 1),
+);
+process.on("uncaughtException", (error) =>
+  void shutdown("uncaughtException", error, 1),
+);
+
+start().catch((error) => void shutdown("startup failure", error, 1));

@@ -1,9 +1,5 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
-import {
-  loginUser,
-  logoutuser,
-  registerUser,
-} from "./authSlice";
+import { loginUser, logoutuser } from "./authSlice";
 import { apiGet, apiPost } from "../../utils/api";
 
 export const placeOrder = createAsyncThunk(
@@ -17,34 +13,38 @@ export const placeOrder = createAsyncThunk(
   },
 );
 
-export const fetchMyOrders = createAsyncThunk("orders/fetchMyOrders", async () =>
-  apiGet("/orders/me"),
+export const fetchMyOrders = createAsyncThunk(
+  "orders/fetchMyOrders",
+  async ({ page = 1, limit = 20 } = {}) =>
+    apiGet(`/orders/me?page=${page}&limit=${limit}`),
 );
 
 const OrderSlice = createSlice({
   name: "orders",
-  initialState: { orderList: [], status: "idle" },
+  initialState: {
+    orderList: [],
+    pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+    status: "idle",
+  },
   reducers: {},
   extraReducers: (builder) => {
     builder
       .addCase(loginUser.fulfilled, (state) => {
         state.orderList = [];
-        state.status = "idle";
-      })
-      .addCase(registerUser.fulfilled, (state) => {
-        state.orderList = [];
+        state.pagination = { page: 1, limit: 20, total: 0, totalPages: 0 };
         state.status = "idle";
       })
       .addCase(logoutuser, (state) => {
         state.orderList = [];
+        state.pagination = { page: 1, limit: 20, total: 0, totalPages: 0 };
         state.status = "idle";
       })
       .addCase(fetchMyOrders.pending, (state) => {
         state.status = "loading";
-        state.orderList = [];
       })
       .addCase(fetchMyOrders.fulfilled, (state, action) => {
-        state.orderList = action.payload;
+        state.orderList = action.payload.items;
+        state.pagination = action.payload.pagination;
         state.status = "ready";
       })
       .addCase(fetchMyOrders.rejected, (state) => {

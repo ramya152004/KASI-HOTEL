@@ -6,7 +6,7 @@ import { placeOrder as saveOrder } from "../store/slices/orderSlice";
 import {
   Alert,
   Toast,
-  askLoginOrSignup,
+  askLogin,
   confirmOrder,
   confirmRemove,
 } from "../utils/alerts";
@@ -36,7 +36,7 @@ function Cart() {
   var placeOrder = async () => {
     // login is kept in Redux (state.Auth.session), not in localStorage "isLoggedin"
     if (!session) {
-      askLoginOrSignup(navigate, "/cart");
+      askLogin(navigate, "/cart");
       return;
     }
     if (session.role === "admin") {

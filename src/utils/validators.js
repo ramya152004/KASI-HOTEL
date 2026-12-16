@@ -15,40 +15,12 @@ function checkPassword(password) {
   return "";
 }
 
-// 10 digits, and the first digit is 6, 7, 8 or 9
-function checkPhone(phone) {
-  var p = phone.trim();
-  if (p === "") return "Enter Mobile Number";
-  var onlyDigits = p.split("").every((ch) => "0123456789".includes(ch));
-  if (p.length !== 10 || !onlyDigits || !"6789".includes(p[0])) {
-    return "Enter a valid 10 digit mobile number";
-  }
-  return "";
-}
-
 export function validateLogin(form) {
   var errors = {};
   var emailError = checkEmail(form.email);
   var passwordError = checkPassword(form.password);
   if (emailError) errors.email = emailError;
   if (passwordError) errors.password = passwordError;
-  return errors;
-}
-
-export function validateRegister(form) {
-  var errors = {};
-  if (form.name.trim().length < 2) errors.name = "Enter your name";
-
-  var emailError = checkEmail(form.email);
-  if (emailError) errors.email = emailError;
-
-  var phoneError = checkPhone(form.phone);
-  if (phoneError) errors.phone = phoneError;
-
-  var passwordError = checkPassword(form.password);
-  if (passwordError) errors.password = passwordError;
-
-  if (form.confirm !== form.password) errors.confirm = "Passwords do not match";
   return errors;
 }
 

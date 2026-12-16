@@ -2,19 +2,6 @@ import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { apiPost, apiGet, clearToken, getToken, setToken } from "../../utils/api";
 import { load } from "../../utils/storage";
 
-export const registerUser = createAsyncThunk(
-  "auth/registerUser",
-  async (form, { rejectWithValue }) => {
-    try {
-      const result = await apiPost("/auth/register", form);
-      setToken(result.token);
-      return result.user;
-    } catch (error) {
-      return rejectWithValue(error.message);
-    }
-  },
-);
-
 export const loginUser = createAsyncThunk(
   "auth/loginUser",
   async (form, { rejectWithValue }) => {
@@ -59,9 +46,6 @@ const AuthSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(registerUser.fulfilled, (state, action) => {
-        state.session = action.payload;
-      })
       .addCase(loginUser.fulfilled, (state, action) => {
         state.session = action.payload;
       })

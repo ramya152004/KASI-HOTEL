@@ -1,8 +1,13 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
-import { apiDelete, apiGet, apiPost, apiPut } from "../../utils/api";
+import {
+  apiDelete,
+  apiGetAllPages,
+  apiPost,
+  apiPut,
+} from "../../utils/api";
 
 export const fetchDishes = createAsyncThunk("products/fetchDishes", async () =>
-  apiGet("/dishes"),
+  apiGetAllPages("/dishes"),
 );
 
 export const addDish = createAsyncThunk("products/addDish", async (dish) =>

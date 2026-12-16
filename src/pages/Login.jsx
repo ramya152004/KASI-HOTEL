@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { loginUser } from "../store/slices/authSlice";
 import { Toast, askSaveLogin } from "../utils/alerts";
 import { validateLogin } from "../utils/validators";
@@ -110,11 +110,8 @@ function Login() {
           {loading ? "Please wait..." : "Login"}
         </button>
 
-        <div className="text-center mt-3">
-          New here?{" "}
-          <Link to="/register" state={location.state} className="text-brand">
-            Create an account
-          </Link>
+        <div className="text-center mt-3 text-muted">
+          Need an account? Contact the administrator.
         </div>
         {/* <div className="text-center mt-2">
           <Link to="/home" className="text-brand">

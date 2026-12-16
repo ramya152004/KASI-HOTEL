@@ -46,6 +46,29 @@ export function apiGet(path) {
   return apiRequest(path);
 }
 
+export async function apiGetAllPages(path, limit = 100) {
+  const items = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages) {
+    const result = await apiGet(`${path}?page=${page}&limit=${limit}`);
+    if (
+      !result ||
+      !Array.isArray(result.items) ||
+      !result.pagination ||
+      !Number.isSafeInteger(result.pagination.totalPages) ||
+      result.pagination.totalPages < 0
+    ) {
+      throw new Error("The API returned an invalid paginated response.");
+    }
+    items.push(...result.items);
+    totalPages = result.pagination.totalPages;
+    page += 1;
+  }
+  return items;
+}
+
 export function apiPost(path, body) {
   return apiRequest(path, { method: "POST", body: JSON.stringify(body) });
 }

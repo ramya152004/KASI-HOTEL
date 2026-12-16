@@ -49,7 +49,14 @@ function Dashboard() {
           <h3 className="fw-bold mb-0">Manage dishes</h3>
           <span className="text-muted small">{shown.length} dishes</span>
         </div>
-        <div className="d-flex gap-2">
+        <div className="d-flex flex-wrap gap-2">
+          <Link
+            to="/admin/restaurants/add"
+            className="btn btn-light border rounded-pill px-4"
+          >
+            <i className="fa-solid fa-store me-2"></i>
+            Add restaurant
+          </Link>
           <Link to="/admin/add" className="btn btn-brand rounded-pill px-4">
             <i className="fa-solid fa-plus me-2"></i>
             Add dish

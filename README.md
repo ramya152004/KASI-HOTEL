@@ -11,10 +11,12 @@ A restaurant ordering app built with React, Redux Toolkit, Express, and MongoDB.
 
 1. Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell).
 2. Set `MONGODB_URI` to your local MongoDB URL or Atlas connection string.
-3. Replace `JWT_SECRET` with a private random value of at least 32 characters.
-4. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to create the first administrator account. Do not commit `.env`.
+3. Generate a private JWT secret with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and set it as `JWT_SECRET`.
+4. Set `CLIENT_URL` to the frontend origin, or a comma-separated list of allowed origins (for example `https://app.example.com`).
+5. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to create the first administrator account. Do not commit `.env`.
+6. Optionally set `SENTRY_DSN` to enable server error reporting. Leave it empty to disable Sentry.
 
-The first API startup imports the sample restaurants and menu from `src/data/` if those MongoDB collections are empty. The admin account is created only when both admin environment variables are set.
+The API refuses to start without a JWT secret of at least 32 characters and a valid `CLIENT_URL`. MongoDB connection selection timeout is configurable with `MONGODB_SERVER_SELECTION_TIMEOUT_MS`; Atlas connection options can also be supplied in the `MONGODB_URI`. The first API startup imports the sample restaurants and menu from `src/data/` if those MongoDB collections are empty. The admin account is created only when both admin environment variables are set. Public sign-up is disabled; admins create customer accounts with `POST /api/users`.
 
 ## Install and run
 
@@ -29,24 +31,29 @@ In a second terminal:
 npm run dev
 ```
 
-The frontend runs at `http://localhost:5173`, and the API at `http://localhost:5000`. `VITE_API_URL` and `CORS_ORIGIN` can be changed in `.env` if those addresses differ.
+The frontend runs at `http://localhost:5173`, and the API at `http://localhost:5000`. Change `VITE_API_URL` and `CLIENT_URL` in `.env` if those addresses differ. Login is limited to 5 attempts per IP per 15 minutes; other API routes are limited to 300 requests per IP per 15 minutes. List endpoints accept `page` and `limit` query parameters; `limit` is capped at 100.
+
+On Linux deployments with PM2 installed, start the API with `pm2 start ecosystem.config.cjs --env production`. PM2 restarts the process after a crash; the server also closes its HTTP listener and MongoDB connection on `SIGTERM`. Place the app behind HTTPS and configure the proxy and persistent backups in the hosting environment.
 
 ## API routes
 
 | Method | Route | Access |
 |---|---|---|
-| `GET` | `/api/health` | Public |
-| `POST` | `/api/auth/register` | Public |
+| `GET` | `/health`, `/api/health` | Public |
 | `POST` | `/api/auth/login` | Public |
 | `GET` | `/api/auth/me` | Logged in |
+| `POST` | `/api/users` | Admin |
 | `GET` | `/api/restaurants` | Public |
-| `GET` | `/api/dishes` | Public |
+| `POST` | `/api/restaurants` | Admin |
+| `GET` | `/api/dishes?page=1&limit=20` | Public, paginated |
 | `POST`, `PUT`, `DELETE` | `/api/dishes` | Admin |
 | `POST` | `/api/dishes/reset` | Admin |
 | `POST` | `/api/orders` | Customer |
-| `GET` | `/api/orders/me` | Customer |
+| `GET` | `/api/orders?page=1&limit=20` | Admin, paginated |
+| `GET` | `/api/orders/me?page=1&limit=20` | Customer, own orders, paginated |
+| `PATCH` | `/api/orders/:orderId/status` | Admin |
 
-Orders are stored with server-verified dish prices. Payment processing is not included; an order is saved with `pending` status.
+Admin-only routes require both a valid JWT and the admin role. Customer order history is scoped to the authenticated customer. Order prices and totals are calculated from the database, and payment processing is not included.
 
 ## Frontend structure
 
